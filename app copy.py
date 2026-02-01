@@ -55,10 +55,7 @@ def index():
     return render_template("index.html")
 
 # ---------------- Utils ----------------
-def get_binance_data(symbol="BTCUSDT", interval="1m", limit=100):
-    """
-    Fetches the last 100 1-minute candles.
-    """
+def get_binance_data(symbol="BTCUSDT", interval="1m", limit=200):
     url = f"https://api.binance.com/api/v3/klines?symbol={symbol}&interval={interval}&limit={limit}"
     data = requests.get(url).json()
     df = pd.DataFrame(data, columns=[
@@ -69,36 +66,30 @@ def get_binance_data(symbol="BTCUSDT", interval="1m", limit=100):
     df["open"] = df["open"].astype(float)
     return df
 
-def compute_signals(df):
-    """
-    Compute signals based on SMA crossover + RSI filter.
-    Uses SMA5 (fast) and SMA25 (slow).
-    """
-    df["sma5"] = df["close"].rolling(5).mean()   # fast SMA
-    df["sma25"] = df["close"].rolling(25).mean() # slow SMA
 
-    delta = df["close"].diff()
-    gain = delta.clip(lower=0)
-    loss = -delta.clip(upper=0)
-    df["rsi"] = 100 - (100 / (1 + (gain.rolling(7).mean() / loss.rolling(7).mean())))
+def compute_signals(df_1m, df_5m):
+    # 1m indicators
+    df_1m["ma9"] = df_1m["close"].rolling(9).mean()
+    df_1m["ma21"] = df_1m["close"].rolling(21).mean()
 
-    df["signal"] = 0
+    # 5m indicators (trend filter)
+    df_5m["ma20"] = df_5m["close"].rolling(20).mean()
+    df_5m["ma50"] = df_5m["close"].rolling(50).mean()
 
-    # avoid signal if SMA or RSI is not ready
-    last = df.iloc[-1]
-    #if pd.isna(last["sma5"]) or pd.isna(last["sma25"]) or pd.isna(last["rsi"]):
-    #    return df
+    signal = 0
 
-    # SMA crossover logic
-    prev = df.iloc[-2]  # previous candle
-    # bullish crossover
-    if prev["sma5"] <= prev["sma25"] and last["sma5"] > last["sma25"] and last["rsi"] < 50:
-        df.at[df.index[-1], "signal"] = 1
-    # bearish crossover
-    elif prev["sma5"] >= prev["sma25"] and last["sma5"] < last["sma25"] and last["rsi"] > 50:
-        df.at[df.index[-1], "signal"] = -1
+    last_1m = df_1m.iloc[-1]
+    last_5m = df_5m.iloc[-1]
 
-    return df
+    # LONG: 5m uptrend + 1m pullback entry
+    if last_5m["ma20"] > last_5m["ma50"] and last_1m["ma9"] > last_1m["ma21"]:
+        signal = 1
+
+    # SHORT: 5m downtrend + 1m pullback entry
+    elif last_5m["ma20"] < last_5m["ma50"] and last_1m["ma9"] < last_1m["ma21"]:
+        signal = -1
+
+    return signal, last_1m["close"]
 
 def open_trade(direction, price):
     global position, entry_price, trade_id, balance
@@ -152,44 +143,49 @@ def close_trade(price, reason):
 # ---------------- Main Loop ----------------
 def trading_loop():
     global floating_pnl, trading_enabled
-    while True:
-        df = get_binance_data()
-        df = compute_signals(df)
-        price = df["close"].iloc[-1]
-        signal = df["signal"].iloc[-1]
 
-        # open trade
+    while True:
+        df_1m = get_binance_data(interval="1m")
+        df_5m = get_binance_data(interval="5m")
+
+        signal, price = compute_signals(df_1m, df_5m)
+
+        # Open trade
         if trading_enabled and position == 0 and signal != 0:
             open_trade(signal, price)
 
-        # update floating pnl
+        # Update floating PnL
         if position != 0:
             trade_risk = RISK_PERCENT * balance
             floating_pnl = (price - entry_price) * position * trade_risk / entry_price
-            # stop loss / take profit
-            if position == 1 and price <= entry_price * (1 - STOP_PERC):
-                close_trade(price, "STOP_LOSS")
-            elif position == 1 and price >= entry_price * (1 + TAKE_PERC):
-                close_trade(price, "TAKE_PROFIT")
-            elif position == -1 and price >= entry_price * (1 + STOP_PERC):
-                close_trade(price, "STOP_LOSS")
-            elif position == -1 and price <= entry_price * (1 - TAKE_PERC):
-                close_trade(price, "TAKE_PROFIT")
+
+            # SL / TP
+            if position == 1:
+                if price <= entry_price * (1 - STOP_PERC):
+                    close_trade(price, "STOP_LOSS")
+                elif price >= entry_price * (1 + TAKE_PERC):
+                    close_trade(price, "TAKE_PROFIT")
+
+            elif position == -1:
+                if price >= entry_price * (1 + STOP_PERC):
+                    close_trade(price, "STOP_LOSS")
+                elif price <= entry_price * (1 - TAKE_PERC):
+                    close_trade(price, "TAKE_PROFIT")
 
         socketio.emit("update", {
-            "price": float(round(price, 2)),
-            "balance": float(round(balance + floating_pnl, 2)),
-            "floating_pnl": float(round(floating_pnl, 2)),
-            "position": int(position),
-            "entry": float(round(entry_price, 2)) if entry_price else None,
+            "price": round(price, 2),
+            "balance": round(balance + floating_pnl, 2),
+            "floating_pnl": round(floating_pnl, 2),
+            "position": position,
+            "entry": round(entry_price, 2) if entry_price else None,
             "trades": trade_log[-20:]
         })
 
-        # stop if balance hits floor
         if balance <= BALANCE_FLOOR:
             trading_enabled = False
 
-        time.sleep(5)
+        time.sleep(10)  # DO NOT go lower unless you want API bans
+
 
 # ---------------- Run ----------------
 if __name__ == "__main__":
