@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Micro-Trading Dashboard (BNBUSDT)</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.1/socket.io.min.js"></script>
+<style>
+body {
+    background:#121212;
+    color:#fff;
+    font-family:sans-serif;
+    margin:0;
+    padding:0;
+}
+h1 {
+    text-align:center;
+    margin-top:20px;
+}
+#stats {
+    display:flex;
+    justify-content:space-around;
+    margin:20px 0;
+}
+#stats div {
+    padding:10px 20px;
+    background:#1e1e1e;
+    border-radius:12px;
+    text-align:center;
+    box-shadow: 0 4px 8px rgba(0,0,0,0.5);
+}
+canvas {
+    background:#1e1e1e;
+    border-radius:12px;
+    margin:0 auto;
+    display:block;
+}
+#trades {
+    margin:20px auto;
+    max-width:1200px;
+}
+table {
+    width:100%;
+    border-collapse: collapse;
+    color:#fff;
+    font-size:14px;
+}
+th, td {
+    padding:8px;
+    border:1px solid #333;
+    text-align:center;
+}
+th {
+    background:#222;
+}
+tbody tr:nth-child(even) {
+    background:#1a1a1a;
+}
+tbody tr:nth-child(odd) {
+    background:#222;
+}
+</style>
+</head>
+<body>
+<h1>Micro-Trading Dashboard (BTCUSDT)</h1>
+
+<div id="stats">
+    <div>Balance: $<span id="balance">0</span></div>
+    <div>Floating PnL: $<span id="floating">0</span></div>
+    <div>Position: <span id="position">0</span></div>
+    <div>Entry: <span id="entry">-</span></div>
+</div>
+
+<canvas id="chart" width="1200" height="400"></canvas>
+
+<div id="trades">
+    <h3>Last Trades</h3>
+    <table>
+        <thead>
+            <tr><th>ID</th><th>Type</th><th>Entry</th><th>Exit</th><th>PnL</th><th>Commission</th><th>Reason</th></tr>
+        </thead>
+        <tbody id="trade-table"></tbody>
+    </table>
+</div>
+
+<script>
+const ctx = document.getElementById('chart').getContext('2d');
+const priceData = {
+    labels: [],
+    datasets: [
+        { label:'Price', data:[], borderColor:'cyan', tension:0.3, fill:false, pointRadius:0 },
+        { label:'MA5', data:[], borderColor:'orange', tension:0.3, fill:false, pointRadius:0 },
+        { label:'MA20', data:[], borderColor:'magenta', tension:0.3, fill:false, pointRadius:0 },
+    ]
+};
+const chart = new Chart(ctx, {
+    type:'line',
+    data:priceData,
+    options:{
+        responsive:true,
+        animation:{duration:0},
+        plugins:{legend:{labels:{color:'#fff'}}},
+        scales:{
+            x:{ticks:{color:'#fff'}},
+            y:{ticks:{color:'#fff'}}
+        }
+    }
+});
+
+const socket = io();
+
+socket.on('update', data => {
+    document.getElementById('balance').innerText = data.balance.toFixed(2);
+    document.getElementById('floating').innerText = data.floating_pnl.toFixed(2);
+    document.getElementById('position').innerText = data.position;
+    document.getElementById('entry').innerText = data.entry || '-';
+
+    // update chart
+    const now = new Date().toLocaleTimeString();
+    if(priceData.labels.length>100){ 
+        priceData.labels.shift(); 
+        priceData.datasets.forEach(d=>d.data.shift());
+    }
+    priceData.labels.push(now);
+    priceData.datasets[0].data.push(data.price);
+
+    // compute MA5 and MA20 dynamically for chart
+    const closes = priceData.datasets[0].data;
+    const ma5 = closes.map((v,i)=>i>=4? (closes.slice(i-4,i+1).reduce((a,b)=>a+b,0)/5) : null);
+    const ma20 = closes.map((v,i)=>i>=19? (closes.slice(i-19,i+1).reduce((a,b)=>a+b,0)/20) : null);
+    priceData.datasets[1].data = ma5;
+    priceData.datasets[2].data = ma20;
+
+    chart.update();
+
+    // update trades table
+    const tbody = document.getElementById('trade-table');
+    tbody.innerHTML = '';
+    data.trades.slice(-20).forEach(t=>{
+        const row = `<tr>
+            <td>${t.id}</td>
+            <td>${t.type}</td>
+            <td>${t.entry}</td>
+            <td>${t.exit||'-'}</td>
+            <td>${t.pnl||'-'}</td>
+            <td>${t.commission||'-'}</td>
+            <td>${t.reason||'-'}</td>
+        </tr>`;
+        tbody.innerHTML += row;
+    });
+});
+</script>
+</body>
+</html>
