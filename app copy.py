@@ -10,7 +10,7 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 # ---------------- Email Settings ----------------
 EMAIL_ENABLED = True
 EMAIL_FROM = "ahmedkhawarbs@gmail.com"       # your Gmail
-EMAIL_PASSWORD = "wxiduvnqrvquhtaj"      # use App Password, not regular Gmail password
+EMAIL_PASSWORD = ""      # use App Password, not regular Gmail password
 EMAIL_TO = "ahmedkhawarbs@gmail.com"         # can be same or multiple recipients
 SMTP_SERVER = "smtp.gmail.com"
 SMTP_PORT = 587
